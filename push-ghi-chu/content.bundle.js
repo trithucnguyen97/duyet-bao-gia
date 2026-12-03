@@ -1,8 +1,8 @@
-/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.2 (đã ký; build 2026-12-03T03:54:46.698Z) */
+/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.3 (đã ký; build 2026-12-03T04:05:45.629Z) */
 (function () {
   if (window["__payload_content_bundle_js"]) return;
-  window["__payload_content_bundle_js"] = "2.0.2";
-  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.2"); } catch (e) {}
+  window["__payload_content_bundle_js"] = "2.0.3";
+  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.3"); } catch (e) {}
 (function () {
   /******************** Utils & Config ********************/
   const SELECTORS = {
@@ -93,6 +93,7 @@
 
   // Lấy props React gắn trên element (React 17+: __reactProps$xxx)
   function getReactProps(el) {
+    if (window.__pgcForceDom) return null; // chỉ dùng khi thử nghiệm
     const key = Object.keys(el).find(k => k.startsWith("__reactProps$"));
     return key ? el[key] : null;
   }
@@ -303,6 +304,128 @@
       out.push(...diffRow(tr, snap));
     });
     return out;
+  }
+
+  /******************** Giảm Quy cách (L) đi 5 cho mọi dòng ********************/
+  const L_HEADER = "quy cách (l)";
+  const L_STEP = 5;
+  // Các cột người dùng nhập tay, không được đổi khi sửa L. Các ô khác (Mét tới, giá...) app được phép tính lại.
+  const L_PROTECTED_HEADERS = ["khổ", "quy cách (w)", "số lượng tấm nhỏ", "out"];
+
+  // Đọc số theo kiểu hiển thị của CRM: "1.235" (chấm ngăn nghìn), "2.050,41", "675"; cũng hiểu "1,235" và "1235.5".
+  // Trả về { value, group, dec, decimals } hoặc null nếu không phải số.
+  function parseDisplayNumber(str) {
+    const t = (str || "").trim();
+    if (!t) return null;
+    let m;
+    if ((m = t.match(/^(\d{1,3}(?:\.\d{3})+)(?:,(\d+))?$/))) return { value: Number(m[1].replace(/\./g, "") + (m[2] ? "." + m[2] : "")), group: ".", dec: ",", decimals: (m[2] || "").length };
+    if ((m = t.match(/^(\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/))) return { value: Number(m[1].replace(/,/g, "") + (m[2] ? "." + m[2] : "")), group: ",", dec: ".", decimals: (m[2] || "").length };
+    if ((m = t.match(/^(\d+),(\d+)$/))) return { value: Number(m[1] + "." + m[2]), group: "", dec: ",", decimals: m[2].length };
+    if ((m = t.match(/^(\d+)(?:\.(\d+))?$/))) return { value: Number(t), group: "", dec: ".", decimals: (m[2] || "").length };
+    return null;
+  }
+
+  // Ghi số theo đúng kiểu của giá trị gốc (cùng dấu ngăn nghìn, cùng số chữ số thập phân)
+  function formatDisplayNumber(value, like) {
+    const fixed = value.toFixed(like.decimals);
+    let [int, frac] = fixed.split(".");
+    if (like.group) int = int.replace(/\B(?=(\d{3})+(?!\d))/g, like.group);
+    return frac ? int + like.dec + frac : int;
+  }
+
+  function findTableWrapperWithHeader(headerText) {
+    const wrappers = Array.from(document.querySelectorAll(".ant-table-wrapper"))
+      .filter(w => w.offsetParent !== null && getColumnIndexByHeaderText(w, headerText) !== -1);
+    return wrappers.length ? wrappers[wrappers.length - 1] : null; // modal mở sau cùng nằm sau trong DOM
+  }
+
+  async function decreaseL() {
+    if (running) { toast("Đang chạy, vui lòng đợi...", false); return; }
+    running = true;
+    try {
+      await decreaseLInner();
+    } catch (e) {
+      console.error("[Push tấm nhỏ] Lỗi khi giảm L:", e);
+      toast("Lỗi khi giảm L (xem Console).", false);
+    } finally {
+      running = false;
+    }
+  }
+
+  async function decreaseLInner() {
+    const scope = findTableWrapperWithHeader(L_HEADER);
+    const tbody = scope && scope.querySelector(SELECTORS.tbody);
+    if (!scope || !tbody) { toast("Không thấy bảng có cột Quy cách (L).", false); return; }
+    const idxL = getColumnIndexByHeaderText(scope, L_HEADER);
+    const headers = getHeaderTexts(scope);
+    const normH = s => (s || "").replace(/\s+/g, " ").trim().toLowerCase();
+
+    const getRows = () => Array.from(tbody.querySelectorAll("tr.ant-table-row"));
+    const cellsOf = tr => Array.from(tr.querySelectorAll(":scope > td.ant-table-cell, :scope > td"));
+    const lInput = tr => { const td = tr && cellsOf(tr)[idxL]; return td ? td.querySelector("input") : null; };
+
+    // Chụp toàn bộ + lập kế hoạch TRƯỚC khi sửa bất cứ ô nào
+    const rowsBefore = getRows();
+    const snapshots = rowsBefore.map(tr => snapshotRow(tr, idxL, headers));
+    const plan = rowsBefore.map((tr, i) => {
+      const input = lInput(tr);
+      if (!input || input.disabled || input.readOnly) return null;
+      const num = parseDisplayNumber(input.value);
+      if (!num || !(num.value - L_STEP > 0)) return null;
+      const expected = num.value - L_STEP;
+      return { i, before: input.value, expected, text: formatDisplayNumber(expected, num) };
+    }).filter(Boolean);
+    if (!plan.length) { toast("Không có dòng nào để giảm L.", false); return; }
+
+    const active = document.activeElement;
+    const currentOk = p => { const n = parseDisplayNumber(lInput(getRows()[p.i])?.value); return !!n && Math.abs(n.value - p.expected) < 1e-9; };
+
+    // Sửa TUẦN TỰ từng dòng, nghỉ giữa các dòng (sửa nhiều dòng cùng lúc từng làm app trộn dữ liệu giữa các dòng)
+    for (const p of plan) {
+      const input = lInput(getRows()[p.i]);
+      if (!input || input.value !== p.before) { p.skipped = true; continue; } // bảng đã đổi trong lúc chạy -> bỏ qua dòng này
+      commitValue(input, p.text);
+      await sleep(DELAY_BETWEEN_ROWS);
+    }
+    await sleep(DELAY_VERIFY);
+
+    // Dòng nào app chưa nhận -> thử lại 1 lần
+    for (const p of plan) {
+      if (p.skipped || currentOk(p)) continue;
+      const input = lInput(getRows()[p.i]);
+      if (!input) continue;
+      commitValue(input, p.text);
+      await sleep(DELAY_BETWEEN_ROWS);
+    }
+
+    // Các cột nhập tay khác (Khổ, W, Số lượng, OUT) không được đổi -> nếu app làm đổi thì khôi phục
+    await sleep(DELAY_VERIFY);
+    const isProtected = c => L_PROTECTED_HEADERS.includes(normH(c.header));
+    const changed = collectChanges(getRows(), snapshots).filter(isProtected);
+    if (changed.length) {
+      console.warn("[Push tấm nhỏ] Giảm L làm đổi ô khác, đang khôi phục:", changed.map(c => ({ row: c.row, cot: c.header, before: c.before, after: c.after })));
+      for (const c of changed) {
+        if (!c.el.isConnected) continue;
+        commitValue(c.el, c.before);
+        await sleep(DELAY_BETWEEN_ROWS);
+      }
+      await sleep(DELAY_VERIFY);
+    }
+
+    if (active && active !== document.activeElement && active.isConnected && typeof active.focus === "function") {
+      try { active.focus({ preventScroll: true }); } catch (_) {}
+    }
+
+    const done = plan.filter(p => !p.skipped && currentOk(p));
+    const failed = plan.filter(p => !done.includes(p));
+    const stillChanged = collectChanges(getRows(), snapshots).filter(isProtected);
+    console.info("[Push tấm nhỏ] Giảm L:", plan.map(p => ({ dong: p.i + 1, truoc: p.before, mongMuon: p.text, hienTai: lInput(getRows()[p.i])?.value })));
+    if (failed.length || stillChanged.length) {
+      if (stillChanged.length) console.error("[Push tấm nhỏ] Không khôi phục được các ô:", stillChanged.map(c => ({ row: c.row, cot: c.header, before: c.before, after: c.after })));
+      toast(`Giảm L: xong ${done.length}/${plan.length} dòng` + (failed.length ? `, ${failed.length} dòng chưa đổi` : "") + (stillChanged.length ? `, ${stillChanged.length} ô khác bị đổi` : "") + " (xem Console).", false);
+    } else {
+      toast(`Đã giảm L đi ${L_STEP} cho ${done.length} dòng.`);
+    }
   }
 
   /******************** Tự điền mặc định cho form "Tạo PO" ********************/
@@ -643,7 +766,7 @@
   function findToolbarAnchor() {
     const norm = s => (s || "").replace(/\s+/g, " ").trim().toLowerCase();
     const buttons = Array.from(document.querySelectorAll("button"))
-      .filter(b => b.offsetParent !== null && b.id !== "push-tam-nho-inline" && b.id !== "push-tam-nho-btn");
+      .filter(b => b.offsetParent !== null && b.id !== "push-tam-nho-inline" && b.id !== "push-tam-nho-btn" && b.id !== "push-tam-nho-giam-l");
     for (const label of INLINE_ANCHORS) {
       // lấy nút cuối cùng (modal mở sau cùng nằm sau trong DOM)
       const found = buttons.filter(b => norm(b.innerText) === label);
@@ -654,14 +777,17 @@
 
   function ensureInlineButton() {
     const existing = document.getElementById("push-tam-nho-inline");
+    const existingL = document.getElementById("push-tam-nho-giam-l");
     const anchor = findToolbarAnchor();
     if (!anchor) {
       if (existing) existing.remove();
+      if (existingL) existingL.remove();
       return;
     }
-    // đã có và vẫn nằm cạnh anchor → giữ nguyên
-    if (existing && existing.parentNode === anchor.parentNode) return;
+    // đã có đủ 2 nút và vẫn nằm cạnh anchor → giữ nguyên
+    if (existing && existingL && existing.parentNode === anchor.parentNode && existingL.parentNode === anchor.parentNode) return;
     if (existing) existing.remove();
+    if (existingL) existingL.remove();
 
     const btn = document.createElement("button");
     btn.id = "push-tam-nho-inline";
@@ -681,7 +807,26 @@
         .then(count => toast(`Đã đẩy “Tấm nhỏ” vào Ghi chú cho ${count} dòng.`));
     });
     anchor.insertAdjacentElement("afterend", btn);
-    schedulePoDefaults(); // modal vừa mở -> tự điền Diễn giải, Điều khoản thanh toán, Ngày giao hàng
+
+    // Nút "Giảm L xuống 5": trừ 5 ở cột Quy cách (L) của mọi dòng
+    const btnL = document.createElement("button");
+    btnL.id = "push-tam-nho-giam-l";
+    btnL.type = "button";
+    btnL.className = anchor.className;
+    btnL.style.marginLeft = "8px";
+    btnL.title = `Trừ ${L_STEP} ở cột Quy cách (L) của mọi dòng. Mỗi lần bấm trừ thêm ${L_STEP}.`;
+    const spanL = document.createElement("span");
+    spanL.textContent = `Giảm L xuống ${L_STEP}`;
+    btnL.appendChild(spanL);
+    btnL.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      decreaseL();
+    });
+    btn.insertAdjacentElement("afterend", btnL);
+
+    // modal vừa mở (chưa có nút nào) -> tự điền Diễn giải, Điều khoản thanh toán, Ngày giao hàng
+    if (!existing) schedulePoDefaults();
   }
 
   function toast(msg, ok = true) {
