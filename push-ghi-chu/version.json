@@ -1,14 +1,14 @@
 {
-  "version": "2.0.0",
+  "version": "2.0.1",
   "minShell": "2.0.0",
   "files": [
     {
       "file": "content.bundle.js",
       "world": "USER_SCRIPT",
-      "sha256": "e769039c975cf9381de246cf000a9a917f7db8dec2d97df7b1e17492d7b8da9d"
+      "sha256": "2a71fdb9a894e895af0dd518d215c3ba520b0c602392979e734b4b75c1d46a4b"
     }
   ],
-  "sig": "NysmA4UhS3htq2WlzFX4GyfBQMDk9CUg4vSRds3SJXvjCCUEDz05zlPt6t1n7k/1XxMRIKfm0452+toGODOoEA==",
+  "sig": "Tx579U2CPUoNbhZ/+GfoY37rcpAREDQSu7C5FD66REStI/m74JcLao3BE/t7MmfQQTe0ra+q+E6ncTAm7IpHWw==",
   "shell": "2.0.0",
-  "builtAt": "2026-10-29T03:17:41.068Z"
+  "builtAt": "2026-12-03T03:07:42.111Z"
 }

@@ -1,8 +1,8 @@
-/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.0 (đã ký; build 2026-10-29T03:17:41.009Z) */
+/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.1 (đã ký; build 2026-12-03T03:07:42.048Z) */
 (function () {
   if (window["__payload_content_bundle_js"]) return;
-  window["__payload_content_bundle_js"] = "2.0.0";
-  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.0"); } catch (e) {}
+  window["__payload_content_bundle_js"] = "2.0.1";
+  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.1"); } catch (e) {}
 (function () {
   /******************** Utils & Config ********************/
   const SELECTORS = {
@@ -305,6 +305,204 @@
     return out;
   }
 
+  /******************** Tự điền mặc định cho form "Tạo PO" ********************/
+  // Chỉ điền ô đang TRỐNG, không bao giờ đè lên giá trị người dùng đã nhập/chọn.
+  const PO_DEFAULTS = {
+    dienGiai: { label: "Diễn giải", value: "Đặt hàng" },
+    dieuKhoan: { label: "Điều khoản thanh toán", value: "Được công nợ theo hợp đồng" },
+    ngayGiao: { label: "Ngày giao hàng", plusDays: 4 }, // ngày hiện tại + 4 ngày
+    ngayPO: { label: "Ngày PO" }, // chỉ dùng để dò định dạng ngày
+  };
+  const PO_AUTOFILL_DELAY = 700; // ms, chờ form của modal nạp xong dữ liệu
+
+  const normLabel = s => (s || "").replace(/[*:]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+  async function waitFor(fn, timeout = 1500, step = 50) {
+    const t0 = Date.now();
+    for (;;) {
+      const r = fn();
+      if (r) return r;
+      if (Date.now() - t0 > timeout) return null;
+      await sleep(step);
+    }
+  }
+
+  function fireMouse(el, type) {
+    el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+  }
+
+  function fireKey(el, key, keyCode) {
+    el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, code: key, keyCode, which: keyCode }));
+  }
+
+  // Tìm control (input/select/picker) của ô có nhãn labelText: đi từ nhãn lên tổ tiên gần nhất có chứa control,
+  // dừng lại nếu tổ tiên đó đã bao nhiều ô khác (tránh lấy nhầm control của ô bên cạnh).
+  function findFieldByLabel(labelText, controlSelector) {
+    const target = normLabel(labelText);
+    let labels = Array.from(document.querySelectorAll("label"))
+      .filter(el => el.offsetParent !== null && normLabel(el.textContent) === target);
+    if (!labels.length) {
+      labels = Array.from(document.querySelectorAll("span, div, p, b, strong"))
+        .filter(el => el.childElementCount === 0 && el.offsetParent !== null && normLabel(el.textContent) === target);
+    }
+    for (const lb of labels.reverse()) { // modal mở sau cùng nằm sau trong DOM
+      let node = lb;
+      for (let i = 0; i < 5; i++) {
+        node = node.parentElement;
+        if (!node) break;
+        if (node.querySelectorAll("label").length > 1 || node.querySelectorAll(".ant-form-item").length > 1) break;
+        const control = node.querySelector(controlSelector);
+        if (control) return control;
+      }
+    }
+    return null;
+  }
+
+  // "ok" = đã điền, "skip" = đã có giá trị / bị khoá, "missing" = không thấy ô, "fail" = thấy ô nhưng không điền được
+  function fillTextDefault(labelText, value) {
+    const el = findFieldByLabel(labelText, "input:not(.ant-select-selection-search-input):not([type='hidden']), textarea");
+    if (!el) return "missing";
+    if (el.disabled || el.readOnly || el.closest(".ant-picker, .ant-select, .ant-input-number")) return "skip";
+    if ((el.value || "").trim()) return "skip";
+    commitValue(el, value);
+    return "ok";
+  }
+
+  function visibleDropdowns(cls) {
+    return Array.from(document.querySelectorAll("." + cls))
+      .filter(d => !d.classList.contains(cls + "-hidden") && d.getClientRects().length > 0);
+  }
+
+  async function fillSelectDefault(labelText, optionText) {
+    const select = findFieldByLabel(labelText, ".ant-select");
+    if (!select) return "missing";
+    if (select.classList.contains("ant-select-disabled")) return "skip";
+    if (select.querySelector(".ant-select-selection-item")) return "skip"; // đã chọn rồi
+
+    const selector = select.querySelector(".ant-select-selector") || select;
+    const input = select.querySelector("input");
+    const target = normLabel(optionText);
+    const findOption = () => {
+      const listId = input && (input.getAttribute("aria-controls") || input.getAttribute("aria-owns"));
+      let dds = visibleDropdowns("ant-select-dropdown");
+      if (listId) {
+        const own = dds.filter(d => d.querySelector("#" + CSS.escape(listId)));
+        if (own.length) dds = own;
+      }
+      for (const dd of dds) {
+        const opts = Array.from(dd.querySelectorAll(".ant-select-item-option:not(.ant-select-item-option-disabled)"));
+        const hit = opts.find(o => normLabel(o.getAttribute("title") || o.textContent) === target)
+          || opts.find(o => normLabel(o.textContent).includes(target));
+        if (hit) return hit;
+      }
+      return null;
+    };
+
+    fireMouse(selector, "mousedown"); // AntD mở dropdown ở mousedown
+    let option = await waitFor(findOption, 500);
+    if (!option) { // một số phiên bản mở ở click
+      fireMouse(selector, "mouseup");
+      fireMouse(selector, "click");
+      option = await waitFor(findOption, 1500);
+    }
+    if (option) {
+      fireMouse(option, "click");
+      if (await waitFor(() => select.querySelector(".ant-select-selection-item"), 1000)) return "ok";
+    }
+    // không chọn được -> đóng dropdown lại cho gọn
+    if (input) fireKey(input, "Escape", 27);
+    return "fail";
+  }
+
+  function isoDate(d) {
+    const p = n => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
+  // Dò định dạng ngày từ ô "Ngày PO" (vd 03/12/2026); mặc định DD/MM/YYYY
+  function formatDateLikeForm(d) {
+    const p = n => String(n).padStart(2, "0");
+    const sample = (findFieldByLabel(PO_DEFAULTS.ngayPO.label, ".ant-picker input")?.value || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(sample)) return isoDate(d);
+    const sep = (sample.match(/^\d{2}([-/.])\d{2}\1\d{4}$/) || [])[1] || "/";
+    return [p(d.getDate()), p(d.getMonth() + 1), d.getFullYear()].join(sep);
+  }
+
+  async function fillDateDefault(labelText, plusDays) {
+    const picker = findFieldByLabel(labelText, ".ant-picker");
+    if (!picker) return "missing";
+    const input = picker.querySelector("input");
+    if (!input || input.disabled || picker.classList.contains("ant-picker-disabled")) return "skip";
+    if ((input.value || "").trim()) return "skip"; // đã chọn ngày rồi
+
+    const date = new Date();
+    date.setDate(date.getDate() + plusDays);
+    const iso = isoDate(date);
+    const hasValue = () => (input.value || "").trim();
+
+    // Cách 1: mở lịch rồi bấm đúng ô ngày (ô ngày của AntD có title="YYYY-MM-DD")
+    input.focus();
+    fireMouse(input, "mousedown");
+    fireMouse(input, "mouseup");
+    fireMouse(input, "click");
+    const cell = await waitFor(() => {
+      for (const dd of visibleDropdowns("ant-picker-dropdown")) {
+        const td = dd.querySelector(`td[title="${iso}"]:not(.ant-picker-cell-disabled)`);
+        if (td) return td;
+      }
+      return null;
+    }, 1500);
+    if (cell) {
+      fireMouse(cell, "click");
+      await waitFor(hasValue, 1000);
+    }
+
+    // Cách 2: gõ thẳng ngày vào ô rồi Enter
+    if (!hasValue()) {
+      setNativeValue(input, formatDateLikeForm(date));
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: null }));
+      await sleep(50);
+      fireKey(input, "Enter", 13);
+      await waitFor(hasValue, 600);
+    }
+
+    const ok = !!hasValue();
+    if (visibleDropdowns("ant-picker-dropdown").length) fireKey(input, "Escape", 27);
+    input.blur();
+    return ok ? "ok" : "fail";
+  }
+
+  let poDefaultsRunning = false;
+  async function applyPoDefaults({ silent = false } = {}) {
+    if (poDefaultsRunning) return;
+    poDefaultsRunning = true;
+    try {
+      const results = [];
+      // tuần tự từng ô để dropdown của ô này đóng xong rồi mới mở ô kế
+      results.push([PO_DEFAULTS.dienGiai.label, fillTextDefault(PO_DEFAULTS.dienGiai.label, PO_DEFAULTS.dienGiai.value)]);
+      results.push([PO_DEFAULTS.dieuKhoan.label, await fillSelectDefault(PO_DEFAULTS.dieuKhoan.label, PO_DEFAULTS.dieuKhoan.value)]);
+      await sleep(150);
+      results.push([PO_DEFAULTS.ngayGiao.label, await fillDateDefault(PO_DEFAULTS.ngayGiao.label, PO_DEFAULTS.ngayGiao.plusDays)]);
+
+      const filled = results.filter(r => r[1] === "ok").map(r => r[0]);
+      const failed = results.filter(r => r[1] === "fail").map(r => r[0]);
+      console.info("[Push tấm nhỏ] Điền mặc định form PO:", Object.fromEntries(results));
+      if (failed.length) toast(`Không tự điền được: ${failed.join(", ")}.`, false);
+      else if (filled.length && !silent) toast(`Đã điền mặc định: ${filled.join(", ")}.`);
+    } catch (e) {
+      console.error("[Push tấm nhỏ] Lỗi khi điền mặc định form PO:", e);
+    } finally {
+      poDefaultsRunning = false;
+    }
+  }
+
+  // Mỗi lần modal "Tạo PO" mở (nút trong thanh công cụ được chèn mới) -> tự điền 1 lần
+  let poDefaultsTimer = null;
+  function schedulePoDefaults() {
+    clearTimeout(poDefaultsTimer);
+    poDefaultsTimer = setTimeout(() => applyPoDefaults(), PO_AUTOFILL_DELAY);
+  }
+
   /******************** UI helpers ********************/
   // Trang có bảng với đủ 2 cột "Đơn giá tấm" và "Ghi chú" đang hiển thị không?
   function hasTargetTable() {
@@ -466,9 +664,13 @@
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      pushAllRows().then(count => toast(`Đã đẩy “Tấm nhỏ” vào Ghi chú cho ${count} dòng.`));
+      // điền nốt các ô mặc định còn trống (nếu có) rồi mới đẩy ghi chú
+      applyPoDefaults({ silent: true })
+        .then(() => pushAllRows())
+        .then(count => toast(`Đã đẩy “Tấm nhỏ” vào Ghi chú cho ${count} dòng.`));
     });
     anchor.insertAdjacentElement("afterend", btn);
+    schedulePoDefaults(); // modal vừa mở -> tự điền Diễn giải, Điều khoản thanh toán, Ngày giao hàng
   }
 
   function toast(msg, ok = true) {
