@@ -1,8 +1,8 @@
-/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.1 (đã ký; build 2026-12-03T03:07:42.048Z) */
+/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.2 (đã ký; build 2026-12-03T03:54:46.698Z) */
 (function () {
   if (window["__payload_content_bundle_js"]) return;
-  window["__payload_content_bundle_js"] = "2.0.1";
-  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.1"); } catch (e) {}
+  window["__payload_content_bundle_js"] = "2.0.2";
+  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.2"); } catch (e) {}
 (function () {
   /******************** Utils & Config ********************/
   const SELECTORS = {
@@ -373,6 +373,17 @@
       .filter(d => !d.classList.contains(cls + "-hidden") && d.getClientRects().length > 0);
   }
 
+  // Đóng dropdown còn mở mà KHÔNG dùng phím Escape: Escape lan lên popup "Tạo PO" và đóng luôn cả popup.
+  // Chờ dropdown tự đóng (đang chạy hiệu ứng); nếu vẫn còn thì giả lập bấm chuột ra ngoài (mousedown trên body,
+  // popup không phản ứng với sự kiện này).
+  async function closeDropdowns(cls) {
+    const gone = () => visibleDropdowns(cls).length === 0;
+    if (await waitFor(gone, 600)) return;
+    fireMouse(document.body, "mousedown");
+    fireMouse(document.body, "mouseup");
+    await waitFor(gone, 600);
+  }
+
   async function fillSelectDefault(labelText, optionText) {
     const select = findFieldByLabel(labelText, ".ant-select");
     if (!select) return "missing";
@@ -410,7 +421,7 @@
       if (await waitFor(() => select.querySelector(".ant-select-selection-item"), 1000)) return "ok";
     }
     // không chọn được -> đóng dropdown lại cho gọn
-    if (input) fireKey(input, "Escape", 27);
+    await closeDropdowns("ant-select-dropdown");
     return "fail";
   }
 
@@ -467,8 +478,8 @@
     }
 
     const ok = !!hasValue();
-    if (visibleDropdowns("ant-picker-dropdown").length) fireKey(input, "Escape", 27);
     input.blur();
+    await closeDropdowns("ant-picker-dropdown");
     return ok ? "ok" : "fail";
   }
 
@@ -702,16 +713,17 @@
     });
   }
 
-  // Gom nhiều mutation liên tiếp lại, chỉ chạy 1 lần mỗi frame
+  // Gom nhiều mutation liên tiếp lại, chỉ chạy 1 lần mỗi ~60ms.
+  // Dùng setTimeout thay vì requestAnimationFrame: rAF bị tạm dừng khi tab chạy nền / không được vẽ.
   let scheduled = false;
   function ensureButtons() {
     if (scheduled) return;
     scheduled = true;
-    requestAnimationFrame(() => {
+    setTimeout(() => {
       scheduled = false;
       ensureInlineButton();
       ensureFloatingButton();
-    });
+    }, 60);
   }
 
   function installObserver() {

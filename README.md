@@ -53,7 +53,7 @@ Extension không gửi dữ liệu CRM ra ngoài: chỉ đọc API của chính 
 
 # Push giá tấm nhỏ vào Ghi chú (extension riêng, cùng CRM Đại Dương)
 
-Lấy "Tấm nhỏ" từ cột Đơn giá tấm → đẩy vào cột Ghi chú trên CRM. Phần chính hiện tại: **v2.0.1** · phần vỏ: **v2.0.0**
+Lấy "Tấm nhỏ" từ cột Đơn giá tấm → đẩy vào cột Ghi chú trên CRM. Phần chính hiện tại: **v2.0.2** · phần vỏ: **v2.0.0**
 
 Cài đặt giống Duyệt Báo Giá, chỉ khác gói cài: [install/PushGhiChu.zip](https://github.com/trithucnguyen97/duyet-bao-gia/raw/main/install/PushGhiChu.zip)
 → giải nén (thư mục `PushGhiChu`, để cố định) → `chrome://extensions` → Developer mode → Load unpacked → chọn `PushGhiChu`
