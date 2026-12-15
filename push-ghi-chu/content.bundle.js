@@ -1,8 +1,8 @@
-/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.4 (đã ký; build 2026-12-15T06:07:20.843Z) */
+/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.5 (đã ký; build 2026-12-15T06:10:06.632Z) */
 (function () {
   if (window["__payload_content_bundle_js"]) return;
-  window["__payload_content_bundle_js"] = "2.0.4";
-  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.4"); } catch (e) {}
+  window["__payload_content_bundle_js"] = "2.0.5";
+  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.5"); } catch (e) {}
 (function () {
   /******************** Utils & Config ********************/
   const SELECTORS = {
@@ -407,18 +407,24 @@
       const input = lInput(tr);
       if (!input || input.disabled || input.readOnly) return null;
       const num = parseDisplayNumber(input.value);
-      if (!num || !(num.value - L_STEP > 0)) return null;
+      if (!num) return null;
       const rule = minRuleFor(supplierName, idxMaterial === -1 ? null : cellsOf(tr)[idxMaterial]);
-      if (rule && num.value <= rule.min) { atMin.push({ dong: i + 1, L: input.value, ncc: rule.name, toiThieu: rule.min }); return null; }
+      // NCC có L tối thiểu: đúng mức tối thiểu -> giữ nguyên; dưới mức -> NÂNG lên đúng mức tối thiểu
+      if (rule && num.value === rule.min) { atMin.push({ dong: i + 1, L: input.value, ncc: rule.name, toiThieu: rule.min }); return null; }
+      if (rule && num.value < rule.min) return { i, before: input.value, expected: rule.min, text: formatDisplayNumber(rule.min, num), raised: true, rule };
+      if (!(num.value - L_STEP > 0)) return null;
       const expected = rule ? Math.max(num.value - L_STEP, rule.min) : num.value - L_STEP;
       return { i, before: input.value, expected, text: formatDisplayNumber(expected, num), clamped: !!rule && expected !== num.value - L_STEP, rule };
     }).filter(Boolean);
     const minNote = () => {
       const clamped = plan.filter(p => p.clamped);
-      const rule = (clamped[0] && clamped[0].rule) || L_MIN_BY_SUPPLIER.find(r => atMin.some(a => a.ncc === r.name));
+      const raised = plan.filter(p => p.raised);
+      const rule = (clamped[0] && clamped[0].rule) || (raised[0] && raised[0].rule) || L_MIN_BY_SUPPLIER.find(r => atMin.some(a => a.ncc === r.name));
       if (!rule) return "";
-      return (clamped.length ? ` Trong đó ${clamped.length} dòng chỉ giảm tới ${rule.min}.` : "")
-        + (atMin.length ? ` ${atMin.length} dòng giữ nguyên vì L đã ở mức tối thiểu ${rule.min} của ${rule.name}.` : "");
+      return (clamped.length ? ` ${clamped.length} dòng chỉ giảm tới ${rule.min}.` : "")
+        + (raised.length ? ` ${raised.length} dòng dưới ${rule.min} được nâng lên ${rule.min}.` : "")
+        + (atMin.length ? ` ${atMin.length} dòng giữ nguyên vì L đã bằng mức tối thiểu ${rule.min}.` : "")
+        + ` (${rule.name}: L tối thiểu ${rule.min})`;
     };
     if (atMin.length) console.info("[Push tấm nhỏ] Giảm L: giữ nguyên các dòng đã ở mức tối thiểu:", atMin);
     if (!plan.length) { toast(atMin.length ? "Không giảm dòng nào." + minNote() : "Không có dòng nào để giảm L.", false); return; }
@@ -470,7 +476,7 @@
       if (stillChanged.length) console.error("[Push tấm nhỏ] Không khôi phục được các ô:", stillChanged.map(c => ({ row: c.row, cot: c.header, before: c.before, after: c.after })));
       toast(`Giảm L: xong ${done.length}/${plan.length} dòng` + (failed.length ? `, ${failed.length} dòng chưa đổi` : "") + (stillChanged.length ? `, ${stillChanged.length} ô khác bị đổi` : "") + " (xem Console)." + minNote(), false);
     } else {
-      toast(`Đã giảm L cho ${done.length} dòng.` + minNote());
+      toast(`Đã cập nhật L cho ${done.length} dòng.` + minNote());
     }
   }
 
@@ -861,7 +867,7 @@
     btnL.className = anchor.className;
     btnL.style.marginLeft = "8px";
     btnL.title = `Trừ ${L_STEP} ở cột Quy cách (L) của mọi dòng. Mỗi lần bấm trừ thêm ${L_STEP}. `
-      + L_MIN_BY_SUPPLIER.map(r => `${r.name}: L không xuống dưới ${r.min}.`).join(" ");
+      + L_MIN_BY_SUPPLIER.map(r => `${r.name}: L không xuống dưới ${r.min}, L dưới ${r.min} được nâng lên ${r.min}.`).join(" ");
     const spanL = document.createElement("span");
     spanL.textContent = `Giảm L xuống ${L_STEP}`;
     btnL.appendChild(spanL);
