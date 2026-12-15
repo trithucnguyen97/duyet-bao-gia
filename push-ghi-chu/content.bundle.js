@@ -1,8 +1,8 @@
-/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.3 (đã ký; build 2026-12-03T04:05:45.629Z) */
+/* Push giá tấm nhỏ vào Ghi chú — content.bundle.js v2.0.4 (đã ký; build 2026-12-15T06:07:20.843Z) */
 (function () {
   if (window["__payload_content_bundle_js"]) return;
-  window["__payload_content_bundle_js"] = "2.0.3";
-  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.3"); } catch (e) {}
+  window["__payload_content_bundle_js"] = "2.0.4";
+  try { document.documentElement.setAttribute("data-pgc-payload", "2.0.4"); } catch (e) {}
 (function () {
   /******************** Utils & Config ********************/
   const SELECTORS = {
@@ -312,6 +312,39 @@
   // Các cột người dùng nhập tay, không được đổi khi sửa L. Các ô khác (Mét tới, giá...) app được phép tính lại.
   const L_PROTECTED_HEADERS = ["khổ", "quy cách (w)", "số lượng tấm nhỏ", "out"];
 
+  // L tối thiểu (mm) theo nhà cung cấp: nút Giảm L không bao giờ đưa L xuống dưới mức này.
+  // Nhận biết NCC bằng tên ở ô "Nhà cung cấp" (không phân biệt dấu/hoa thường), hoặc mã NCC đứng đầu
+  // mã giấy ở cột "Chất liệu" (vd "1834 | CL_N140/..." -> CL).
+  const L_MIN_BY_SUPPLIER = [
+    { name: "Chinh Long", nameKeys: ["chinh long"], codes: ["CL"], min: 600 },
+  ];
+  const SUPPLIER_LABEL = "Nhà cung cấp";
+  const MATERIAL_HEADER = "chất liệu";
+
+  const foldText = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").replace(/\s+/g, " ").trim().toLowerCase();
+
+  // Tên NCC đang chọn trong form (chuỗi rỗng nếu chưa chọn / không thấy ô)
+  function currentSupplierName() {
+    const select = findFieldByLabel(SUPPLIER_LABEL, ".ant-select");
+    const item = select && select.querySelector(".ant-select-selection-item");
+    return item ? (item.getAttribute("title") || item.textContent || "").trim() : "";
+  }
+
+  // Mã NCC của 1 dòng lấy từ cột Chất liệu: "487 | YFY_N120/X90/..." -> "YFY"
+  function rowSupplierCode(td) {
+    const m = ((td && td.innerText) || "").match(/(?:^|\|)\s*([A-Za-z0-9]+)_/);
+    return m ? m[1].toUpperCase() : "";
+  }
+
+  // Quy tắc L tối thiểu áp cho 1 dòng (null nếu không có)
+  function minRuleFor(supplierName, materialTd) {
+    const folded = foldText(supplierName);
+    const code = rowSupplierCode(materialTd);
+    return L_MIN_BY_SUPPLIER.find(r =>
+      (folded && r.nameKeys.some(k => folded.includes(k))) || (code && r.codes.includes(code))
+    ) || null;
+  }
+
   // Đọc số theo kiểu hiển thị của CRM: "1.235" (chấm ngăn nghìn), "2.050,41", "675"; cũng hiểu "1,235" và "1235.5".
   // Trả về { value, group, dec, decimals } hoặc null nếu không phải số.
   function parseDisplayNumber(str) {
@@ -367,15 +400,28 @@
     // Chụp toàn bộ + lập kế hoạch TRƯỚC khi sửa bất cứ ô nào
     const rowsBefore = getRows();
     const snapshots = rowsBefore.map(tr => snapshotRow(tr, idxL, headers));
+    const supplierName = currentSupplierName();
+    const idxMaterial = getColumnIndexByHeaderText(scope, MATERIAL_HEADER);
+    const atMin = [];   // dòng đã ở (hoặc dưới) mức tối thiểu của NCC -> giữ nguyên
     const plan = rowsBefore.map((tr, i) => {
       const input = lInput(tr);
       if (!input || input.disabled || input.readOnly) return null;
       const num = parseDisplayNumber(input.value);
       if (!num || !(num.value - L_STEP > 0)) return null;
-      const expected = num.value - L_STEP;
-      return { i, before: input.value, expected, text: formatDisplayNumber(expected, num) };
+      const rule = minRuleFor(supplierName, idxMaterial === -1 ? null : cellsOf(tr)[idxMaterial]);
+      if (rule && num.value <= rule.min) { atMin.push({ dong: i + 1, L: input.value, ncc: rule.name, toiThieu: rule.min }); return null; }
+      const expected = rule ? Math.max(num.value - L_STEP, rule.min) : num.value - L_STEP;
+      return { i, before: input.value, expected, text: formatDisplayNumber(expected, num), clamped: !!rule && expected !== num.value - L_STEP, rule };
     }).filter(Boolean);
-    if (!plan.length) { toast("Không có dòng nào để giảm L.", false); return; }
+    const minNote = () => {
+      const clamped = plan.filter(p => p.clamped);
+      const rule = (clamped[0] && clamped[0].rule) || L_MIN_BY_SUPPLIER.find(r => atMin.some(a => a.ncc === r.name));
+      if (!rule) return "";
+      return (clamped.length ? ` Trong đó ${clamped.length} dòng chỉ giảm tới ${rule.min}.` : "")
+        + (atMin.length ? ` ${atMin.length} dòng giữ nguyên vì L đã ở mức tối thiểu ${rule.min} của ${rule.name}.` : "");
+    };
+    if (atMin.length) console.info("[Push tấm nhỏ] Giảm L: giữ nguyên các dòng đã ở mức tối thiểu:", atMin);
+    if (!plan.length) { toast(atMin.length ? "Không giảm dòng nào." + minNote() : "Không có dòng nào để giảm L.", false); return; }
 
     const active = document.activeElement;
     const currentOk = p => { const n = parseDisplayNumber(lInput(getRows()[p.i])?.value); return !!n && Math.abs(n.value - p.expected) < 1e-9; };
@@ -422,9 +468,9 @@
     console.info("[Push tấm nhỏ] Giảm L:", plan.map(p => ({ dong: p.i + 1, truoc: p.before, mongMuon: p.text, hienTai: lInput(getRows()[p.i])?.value })));
     if (failed.length || stillChanged.length) {
       if (stillChanged.length) console.error("[Push tấm nhỏ] Không khôi phục được các ô:", stillChanged.map(c => ({ row: c.row, cot: c.header, before: c.before, after: c.after })));
-      toast(`Giảm L: xong ${done.length}/${plan.length} dòng` + (failed.length ? `, ${failed.length} dòng chưa đổi` : "") + (stillChanged.length ? `, ${stillChanged.length} ô khác bị đổi` : "") + " (xem Console).", false);
+      toast(`Giảm L: xong ${done.length}/${plan.length} dòng` + (failed.length ? `, ${failed.length} dòng chưa đổi` : "") + (stillChanged.length ? `, ${stillChanged.length} ô khác bị đổi` : "") + " (xem Console)." + minNote(), false);
     } else {
-      toast(`Đã giảm L đi ${L_STEP} cho ${done.length} dòng.`);
+      toast(`Đã giảm L cho ${done.length} dòng.` + minNote());
     }
   }
 
@@ -814,7 +860,8 @@
     btnL.type = "button";
     btnL.className = anchor.className;
     btnL.style.marginLeft = "8px";
-    btnL.title = `Trừ ${L_STEP} ở cột Quy cách (L) của mọi dòng. Mỗi lần bấm trừ thêm ${L_STEP}.`;
+    btnL.title = `Trừ ${L_STEP} ở cột Quy cách (L) của mọi dòng. Mỗi lần bấm trừ thêm ${L_STEP}. `
+      + L_MIN_BY_SUPPLIER.map(r => `${r.name}: L không xuống dưới ${r.min}.`).join(" ");
     const spanL = document.createElement("span");
     spanL.textContent = `Giảm L xuống ${L_STEP}`;
     btnL.appendChild(spanL);
